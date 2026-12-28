@@ -7,6 +7,7 @@ import { measurementGroups } from '@/lib/measurements';
 import { assertSafepayReady, createSafepayCheckoutUrl, createSafepayTracker, safepayStatus } from '@/lib/payments/safepay';
 import { internationalShippingError, isPakistan } from '@/lib/shipping';
 import { getCustomer } from '@/lib/auth';
+import { deliveryAddressError, formatDeliveryAddress } from '@/lib/delivery-address';
 
 function toCurrencyMinor(amountPkr: number, currency: DisplayCurrency, exchangeRate: number) {
   return currency === 'USD' ? Math.round(amountPkr / exchangeRate * 100) : amountPkr;
@@ -75,6 +76,10 @@ export async function POST(req: Request) {
   }
 
   const domesticOrder = isPakistan(input.country);
+  if (domesticOrder) {
+    const problem = deliveryAddressError(input.address, input.city, input.deliveryDetails);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+  }
   if (!domesticOrder && input.paymentMethod !== 'CARD') {
     return NextResponse.json({ error: 'International orders require card payment. Cash on Delivery is only available in Pakistan.' }, { status: 400 });
   }
@@ -204,7 +209,7 @@ export async function POST(req: Request) {
           customerId: signedInCustomer?.id,
           email: input.email.toLowerCase(),
           phone: input.phone,
-          address: input.address,
+          address: formatDeliveryAddress(input.address, domesticOrder ? input.deliveryDetails : undefined),
           city: input.city,
           country: input.country.trim(),
           orderCurrency: currency,

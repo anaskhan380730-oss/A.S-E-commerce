@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useCart } from '@/components/cart-context';
 import { useCurrency } from '@/components/currency-provider';
 import { isPakistan, parseInternationalCountries } from '@/lib/shipping';
+import { DeliveryMap } from '@/components/delivery-map';
+import { deliveryAddressError, type DeliveryDetails } from '@/lib/delivery-address';
 
 type PaymentMethod = 'COD' | 'CARD';
 type Quote = {
@@ -23,6 +25,7 @@ export default function CartPage() {
   const { items, remove, quantity, clear, purchaseType } = useCart();
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState('');
   const [address, setAddress] = useState(''), [city, setCity] = useState(''), [country, setCountry] = useState('Pakistan'), [coupon, setCoupon] = useState('');
+  const [deliveryDetails, setDeliveryDetails] = useState<DeliveryDetails>({ house: '', landmark: '' });
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
   const [error, setError] = useState(''), [order, setOrder] = useState(''), [completedType, setCompletedType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
   const [whatsApp, setWhatsApp] = useState(''), [busy, setBusy] = useState(false);
@@ -34,7 +37,6 @@ export default function CartPage() {
   const requestKey = useRef('');
   const wholesaleQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const isWholesale = items.length > 0 && purchaseType === 'WHOLESALE';
-  const wholesalePrice = Number(settings.wholesalePrice) || 1000;
   const wholesaleMinimum = Number(settings.wholesaleMinimum) || 50;
   const minimumRemaining = Math.max(0, wholesaleMinimum - wholesaleQuantity);
   const internationalCountries = settings.internationalShippingEnabled ? parseInternationalCountries(settings.internationalCountries) : [];
@@ -92,13 +94,19 @@ export default function CartPage() {
   }, [items, coupon, purchaseType, isWholesale, paymentMethod, country]);
 
   async function checkout(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault(); setError('');
+    if (!isInternational) {
+      const problem = deliveryAddressError(address, city, deliveryDetails);
+      if (problem) { setError(problem); return; }
+    }
+    setBusy(true);
     if (!requestKey.current) requestKey.current = crypto.randomUUID();
     try {
       const response = await fetch('/api/checkout', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           idempotencyKey: requestKey.current, customerName: name, email, phone, address, city, country,
+          deliveryDetails: !isInternational ? deliveryDetails : undefined,
           paymentMethod, purchaseType,
           coupon: !isWholesale ? coupon.trim() || undefined : undefined,
           items: items.map(item => ({ productId: item.productId, variantId: item.variantId, quantity: item.quantity, color: item.color, size: item.size, fitting: item.fitting, measurements: item.measurements })),
@@ -139,8 +147,13 @@ export default function CartPage() {
         <label className="field-label">Full name<input required value={name} onChange={event => setName(event.target.value)}/></label>
         <label className="field-label">Email<input required type="email" value={email} onChange={event => setEmail(event.target.value)} readOnly={Boolean(customerAccount)}/></label>
         <label className="field-label">WhatsApp / phone<input required type="tel" autoComplete="tel" inputMode="tel" value={phone} onChange={event => setPhone(event.target.value)}/></label>
-        <label className="field-label">Address<textarea required value={address} onChange={event => setAddress(event.target.value)}/></label>
-        <label className="field-label">City<input required value={city} onChange={event => setCity(event.target.value)}/></label>
+        {!isInternational && <DeliveryMap details={deliveryDetails} onDetails={setDeliveryDetails} onAddress={setAddress} onCity={setCity} />}
+        <label className="field-label">Address<textarea required autoComplete="street-address" value={address} onChange={event => { setAddress(event.target.value); setDeliveryDetails(d => ({ ...d, pin: undefined })); }}/></label>
+        {!isInternational && <>
+          <label className="field-label">House / building number (or landmark below)<input maxLength={100} value={deliveryDetails.house} onChange={event => setDeliveryDetails(d => ({ ...d, house: event.target.value }))}/></label>
+          <label className="field-label">Nearby landmark (if no house number)<input maxLength={250} value={deliveryDetails.landmark} onChange={event => setDeliveryDetails(d => ({ ...d, landmark: event.target.value }))}/></label>
+        </>}
+        <label className="field-label">City<input required autoComplete="address-level2" value={city} onChange={event => { setCity(event.target.value); setDeliveryDetails(d => ({ ...d, pin: undefined })); }}/></label>
         <label className="field-label">Country<select required value={country} onChange={event => { const nextCountry = event.target.value; setCountry(nextCountry); setPaymentMethod(isPakistan(nextCountry) ? 'COD' : 'CARD'); }}><option value="Pakistan">Pakistan</option>{internationalCountries.map((value: string) => <option key={value} value={value}>{value}</option>)}</select></label>
         <p className="small-note">{isInternational ? `Estimated international delivery: ${settings.internationalDeliveryDays || '12–15 days'} after order confirmation. International orders require card payment; Cash on Delivery is unavailable.` : isWholesale ? 'Estimated Pakistan wholesale delivery: 12–15 days after order confirmation.' : 'Estimated Pakistan retail delivery: 4–6 days after order confirmation.'}</p>
         <fieldset className="payment-options"><legend>Payment method</legend>
